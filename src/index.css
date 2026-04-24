@@ -1,0 +1,18 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Outfit:wght@400;500;600;700&display=swap');
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Outfit", sans-serif;
+  
+  --color-weather-sunny: #fbbf24;
+  --color-weather-cloudy: #94a3b8;
+  --color-weather-rainy: #60a5fa;
+  --color-weather-storm: #475569;
+}
+
+body {
+  @apply bg-slate-950 text-white font-sans antialiased;
+  background-image: radial-gradient(circle at 50% 0%, #1e293b 0%, #020617 100%);
+  min-height: 100vh;
+}

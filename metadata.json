@@ -1,0 +1,6 @@
+{
+  "name": "Météo Locale Pro",
+  "description": "Une application météo élégante utilisant la géolocalisation pour fournir des prévisions précises en temps réel.",
+  "requestFramePermissions": ["geolocation"],
+  "majorCapabilities": []
+}
