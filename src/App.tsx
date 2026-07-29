@@ -1,359 +1,678 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
-import { 
-  Cloud, 
-  CloudRain, 
-  CloudSun, 
-  CloudLightning, 
-  Sun, 
-  Wind, 
-  Droplets, 
-  Thermometer, 
-  Navigation, 
-  Calendar,
+import {
+  useState,
+  useEffect,
+  useCallback,
+  useRef,
+  type ReactNode,
+} from 'react';
+import {
   AlertCircle,
-  MapPin,
+  Droplets,
   Loader2,
-  ChevronRight,
-  RefreshCw
+  MapPin,
+  RefreshCw,
+  Search,
+  Sun,
+  Sunrise,
+  Sunset,
+  Thermometer,
+  Wind,
+  X,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
-import { format } from 'date-fns';
+import { format, parseISO, isSameHour, isAfter } from 'date-fns';
 import { fr } from 'date-fns/locale';
 import { cn } from './lib/utils';
+import {
+  ATMOSPHERE_STYLES,
+  buildForecastUrl,
+  getAtmosphere,
+  getDailyTip,
+  getWeatherDescription,
+  getWeatherIcon,
+  windDirectionLabel,
+  type GeoResult,
+  type LocationInfo,
+  type WeatherData,
+} from './lib/weather';
 
-// Types for Open-Meteo API
-interface WeatherData {
-  current: {
-    temperature_2m: number;
-    relative_humidity_2m: number;
-    apparent_temperature: number;
-    is_day: number;
-    precipitation: number;
-    weather_code: number;
-    wind_speed_10m: number;
-    pressure_msl: number;
-  };
-  daily: {
-    time: string[];
-    weather_code: number[];
-    temperature_2m_max: number[];
-    temperature_2m_min: number[];
-  };
-}
-
-interface LocationInfo {
-  name?: string;
-  city?: string;
-  country?: string;
-}
-
-const getWeatherIcon = (code: number, isDay: boolean = true) => {
-  if (code === 0) return <Sun className="text-yellow-400" />;
-  if (code >= 1 && code <= 3) return <CloudSun className="text-yellow-200" />;
-  if (code >= 45 && code <= 48) return <Cloud className="text-slate-400" />;
-  if (code >= 51 && code <= 67) return <CloudRain className="text-blue-400" />;
-  if (code >= 71 && code <= 77) return <CloudRain className="text-blue-200" />; // Snow simplified
-  if (code >= 80 && code <= 82) return <CloudRain className="text-blue-500" />;
-  if (code >= 95) return <CloudLightning className="text-purple-400" />;
-  return <Cloud className="text-slate-400" />;
-};
-
-const getWeatherDescription = (code: number) => {
-  const descriptions: Record<number, string> = {
-    0: 'Ciel dégagé',
-    1: 'Plutôt dégagé',
-    2: 'Partiellement nuageux',
-    3: 'Couvert',
-    45: 'Brouillard',
-    48: 'Givre',
-    51: 'Bruine légère',
-    53: 'Bruine modérée',
-    55: 'Bruine dense',
-    61: 'Pluie faible',
-    63: 'Pluie modérée',
-    65: 'Pluie forte',
-    80: 'Averses légères',
-    81: 'Averses modérées',
-    82: 'Averses violentes',
-    95: 'Orage',
-  };
-  return descriptions[code] || 'Inconnu';
+const DEFAULT_LOCATION: LocationInfo = {
+  city: 'Paris',
+  country: 'France',
+  lat: 48.8566,
+  lon: 2.3522,
 };
 
 export default function App() {
-  const [coords, setCoords] = useState<{ lat: number; lon: number } | null>(null);
-  const [weather, setWeather] = useState<WeatherData | null>(null);
   const [location, setLocation] = useState<LocationInfo | null>(null);
+  const [weather, setWeather] = useState<WeatherData | null>(null);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-
   const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [geoDenied, setGeoDenied] = useState(false);
 
-  const handleRefresh = async () => {
-    if (!coords) return;
-    setRefreshing(true);
-    await fetchWeather(coords.lat, coords.lon);
-    setTimeout(() => setRefreshing(false), 500);
-  };
+  const [query, setQuery] = useState('');
+  const [results, setResults] = useState<GeoResult[]>([]);
+  const [searching, setSearching] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const searchRef = useRef<HTMLDivElement>(null);
+  const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const fetchWeather = useCallback(async (lat: number, lon: number) => {
+  const fetchWeather = useCallback(async (loc: LocationInfo, soft = false) => {
+    if (!soft) setLoading(true);
+    setError(null);
     try {
-      const response = await fetch(
-        `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,relative_humidity_2m,apparent_temperature,is_day,precipitation,weather_code,wind_speed_10m,pressure_msl&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto`
-      );
-      if (!response.ok) throw new Error('Échec de la récupération de la météo');
-      const data = await response.json();
+      const response = await fetch(buildForecastUrl(loc.lat, loc.lon));
+      if (!response.ok) throw new Error('Échec de la récupération météo');
+      const data: WeatherData = await response.json();
       setWeather(data);
-
-      // Reverse geocoding
-      const geoResponse = await fetch(
-        `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lon}&zoom=10`
-      );
-      if (geoResponse.ok) {
-        const geoData = await geoResponse.json();
-        setLocation({
-          city: geoData.address.city || geoData.address.town || geoData.address.village || geoData.address.county,
-          country: geoData.address.country
-        });
-      }
-    } catch (err) {
-      console.error(err);
+      setLocation(loc);
+    } catch {
       setError('Impossible de charger les données météo.');
     } finally {
       setLoading(false);
+      setRefreshing(false);
     }
   }, []);
 
-  useEffect(() => {
+  const resolvePlaceName = useCallback(async (lat: number, lon: number) => {
+    try {
+      const res = await fetch(
+        `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lon}&zoom=10&accept-language=fr`,
+        { headers: { 'Accept-Language': 'fr' } }
+      );
+      if (!res.ok) return null;
+      const geo = await res.json();
+      const city =
+        geo.address?.city ||
+        geo.address?.town ||
+        geo.address?.village ||
+        geo.address?.municipality ||
+        geo.address?.county ||
+        'Position actuelle';
+      return {
+        city,
+        country: geo.address?.country as string | undefined,
+        lat,
+        lon,
+      } satisfies LocationInfo;
+    } catch {
+      return null;
+    }
+  }, []);
+
+  const bootstrap = useCallback(async () => {
     if (!navigator.geolocation) {
-      setError('La géolocalisation n’est pas supportée par votre navigateur.');
-      setLoading(false);
+      setGeoDenied(true);
+      await fetchWeather(DEFAULT_LOCATION);
       return;
     }
 
     navigator.geolocation.getCurrentPosition(
-      (position) => {
+      async (position) => {
         const { latitude, longitude } = position.coords;
-        setCoords({ lat: latitude, lon: longitude });
-        fetchWeather(latitude, longitude);
+        const resolved = await resolvePlaceName(latitude, longitude);
+        await fetchWeather(
+          resolved ?? {
+            city: 'Position actuelle',
+            lat: latitude,
+            lon: longitude,
+          }
+        );
       },
-      (err) => {
-        console.error(err);
-        setError('Accès à la localisation refusé. Veuillez l’activer dans vos paramètres.');
-        setLoading(false);
-      }
+      async () => {
+        setGeoDenied(true);
+        await fetchWeather(DEFAULT_LOCATION);
+      },
+      { enableHighAccuracy: false, timeout: 10000 }
     );
-  }, [fetchWeather]);
+  }, [fetchWeather, resolvePlaceName]);
 
-  if (loading) {
+  useEffect(() => {
+    void bootstrap();
+  }, [bootstrap]);
+
+  useEffect(() => {
+    const onClick = (e: MouseEvent) => {
+      if (searchRef.current && !searchRef.current.contains(e.target as Node)) {
+        setSearchOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onClick);
+    return () => document.removeEventListener('mousedown', onClick);
+  }, []);
+
+  const searchCities = (value: string) => {
+    setQuery(value);
+    if (debounceRef.current) clearTimeout(debounceRef.current);
+    if (value.trim().length < 2) {
+      setResults([]);
+      setSearching(false);
+      return;
+    }
+    setSearching(true);
+    debounceRef.current = setTimeout(async () => {
+      try {
+        const res = await fetch(
+          `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(value.trim())}&count=6&language=fr&format=json`
+        );
+        const data = await res.json();
+        setResults(data.results ?? []);
+        setSearchOpen(true);
+      } catch {
+        setResults([]);
+      } finally {
+        setSearching(false);
+      }
+    }, 320);
+  };
+
+  const selectCity = async (place: GeoResult) => {
+    setSearchOpen(false);
+    setQuery('');
+    setResults([]);
+    setRefreshing(true);
+    await fetchWeather(
+      {
+        city: place.name,
+        country: place.admin1
+          ? `${place.admin1}, ${place.country}`
+          : place.country,
+        lat: place.latitude,
+        lon: place.longitude,
+      },
+      true
+    );
+  };
+
+  const handleRefresh = async () => {
+    if (!location) return;
+    setRefreshing(true);
+    await fetchWeather(location, true);
+  };
+
+  const useMyLocation = () => {
+    setGeoDenied(false);
+    setLoading(true);
+    setError(null);
+    void bootstrap();
+  };
+
+  if (loading && !weather) {
     return (
-      <div className="flex flex-col items-center justify-center min-h-screen gap-4">
+      <div className="flex min-h-screen flex-col items-center justify-center gap-5 bg-[#07111f]">
         <motion.div
           animate={{ rotate: 360 }}
-          transition={{ duration: 1, repeat: Infinity, ease: "linear" }}
+          transition={{ duration: 1.2, repeat: Infinity, ease: 'linear' }}
         >
-          <Loader2 className="w-12 h-12 text-blue-500" />
+          <Loader2 className="h-10 w-10 text-sky-300/80" />
         </motion.div>
-        <p className="text-slate-400 font-medium animate-pulse">Récupération de votre position...</p>
+        <div className="text-center">
+          <p className="font-display text-2xl font-semibold tracking-tight">
+            Météo du jour
+          </p>
+          <p className="mt-2 text-sm text-white/45">Préparation du ciel…</p>
+        </div>
       </div>
     );
   }
 
-  if (error) {
+  if (error && !weather) {
     return (
-      <div className="flex flex-col items-center justify-center min-h-screen px-6 text-center">
-        <div className="bg-red-500/10 p-4 rounded-full mb-4">
-          <AlertCircle className="w-10 h-10 text-red-500" />
-        </div>
-        <h2 className="text-2xl font-bold mb-2">Oups !</h2>
-        <p className="text-slate-400 mb-6 max-w-sm">{error}</p>
-        <button 
-          onClick={() => window.location.reload()}
-          className="bg-white text-black px-6 py-2 rounded-full font-semibold hover:bg-slate-200 transition-colors"
+      <div className="flex min-h-screen flex-col items-center justify-center bg-[#07111f] px-6 text-center">
+        <AlertCircle className="mb-4 h-10 w-10 text-rose-300" />
+        <h2 className="font-display text-3xl font-semibold">Oups</h2>
+        <p className="mt-2 mb-8 max-w-sm text-white/50">{error}</p>
+        <button
+          onClick={() => void fetchWeather(DEFAULT_LOCATION)}
+          className="rounded-full bg-white px-6 py-2.5 text-sm font-semibold text-slate-900 transition hover:bg-sky-50"
         >
-          Réessayer
+          Voir Paris
         </button>
       </div>
     );
   }
 
-  return (
-    <main className="max-w-4xl mx-auto px-4 py-8 md:py-12">
-      {/* Header */}
-      <header className="flex items-center justify-between mb-8">
-        <div className="flex items-center gap-3">
-          <div className="bg-blue-500/20 p-2.5 rounded-xl">
-            <MapPin className="text-blue-400 w-6 h-6" />
-          </div>
-          <div>
-            <h1 className="text-xl font-display font-bold">
-              {location?.city || 'Position Actuelle'}
-            </h1>
-            <p className="text-slate-400 text-sm">{location?.country}</p>
-          </div>
-        </div>
-        <div className="flex items-center gap-4">
-          <button 
-            onClick={handleRefresh}
-            disabled={refreshing}
-            className="p-2 rounded-full hover:bg-white/10 transition-colors disabled:opacity-50"
-            title="Rafraîchir"
-          >
-            <RefreshCw className={cn("w-5 h-5 text-slate-400", refreshing && "animate-spin text-blue-400")} />
-          </button>
-          <div className="text-right">
-            <p className="text-slate-400 text-sm font-medium">
-              {format(new Date(), 'EEEE d MMMM', { locale: fr })}
-            </p>
-          </div>
-        </div>
-      </header>
+  const isDay = !!weather?.current.is_day;
+  const code = weather?.current.weather_code ?? 0;
+  const atmosphere = getAtmosphere(code, isDay);
+  const theme = ATMOSPHERE_STYLES[atmosphere];
+  const temp = Math.round(weather?.current.temperature_2m ?? 0);
 
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-        {/* Main Weather Card */}
-        <motion.section 
+  const now = new Date();
+  const hourly =
+    weather?.hourly.time
+      .map((time, i) => ({
+        time,
+        temp: weather.hourly.temperature_2m[i],
+        code: weather.hourly.weather_code[i],
+        precip: weather.hourly.precipitation_probability[i],
+        date: parseISO(time),
+      }))
+      .filter((h) => isAfter(h.date, now) || isSameHour(h.date, now))
+      .slice(0, 18) ?? [];
+
+  const weekTemps =
+    weather?.daily.temperature_2m_max.flatMap((max, i) => [
+      max,
+      weather.daily.temperature_2m_min[i],
+    ]) ?? [];
+  const weekMin = Math.min(...weekTemps);
+  const weekMax = Math.max(...weekTemps);
+
+  const sunrise = weather?.daily.sunrise[0]
+    ? format(parseISO(weather.daily.sunrise[0]), 'HH:mm')
+    : '--';
+  const sunset = weather?.daily.sunset[0]
+    ? format(parseISO(weather.daily.sunset[0]), 'HH:mm')
+    : '--';
+
+  return (
+    <div
+      className={cn(
+        'relative min-h-screen overflow-hidden bg-gradient-to-b transition-[background] duration-700',
+        theme.gradient
+      )}
+    >
+      <motion.div
+        aria-hidden
+        animate={{ y: [0, 18, 0], opacity: [0.55, 0.8, 0.55] }}
+        transition={{ duration: 12, repeat: Infinity, ease: 'easeInOut' }}
+        className={cn(
+          'pointer-events-none absolute -top-24 right-[-8%] h-[26rem] w-[26rem] rounded-full blur-[110px]',
+          theme.orbA
+        )}
+      />
+      <motion.div
+        aria-hidden
+        animate={{ y: [0, -14, 0], opacity: [0.35, 0.6, 0.35] }}
+        transition={{ duration: 15, repeat: Infinity, ease: 'easeInOut' }}
+        className={cn(
+          'pointer-events-none absolute bottom-[-10%] left-[-12%] h-[22rem] w-[22rem] rounded-full blur-[100px]',
+          theme.orbB
+        )}
+      />
+      <div
+        aria-hidden
+        className="pointer-events-none absolute inset-0 opacity-[0.035]"
+        style={{
+          backgroundImage:
+            'radial-gradient(circle at 1px 1px, white 1px, transparent 0)',
+          backgroundSize: '28px 28px',
+        }}
+      />
+
+      <main className="relative z-10 mx-auto max-w-4xl px-5 pb-14 pt-8 md:px-8 md:pt-12">
+        {/* Brand + tools */}
+        <header className="mb-10 flex flex-col gap-6 md:mb-14">
+          <div className="flex items-start justify-between gap-4">
+            <motion.div
+              initial={{ opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.55 }}
+            >
+              <h1 className="font-display text-[2.6rem] leading-[0.95] font-semibold tracking-tight md:text-6xl">
+                Météo du jour
+              </h1>
+              <p className="mt-3 max-w-md text-sm text-white/50 md:text-base">
+                Le ciel, là où vous êtes — clair, simple, à l’instant.
+              </p>
+            </motion.div>
+
+            <div className="flex shrink-0 items-center gap-2 pt-2">
+              {geoDenied && (
+                <button
+                  onClick={useMyLocation}
+                  className="hidden rounded-full border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-medium text-white/70 transition hover:bg-white/10 sm:inline-flex"
+                >
+                  Ma position
+                </button>
+              )}
+              <button
+                onClick={() => void handleRefresh()}
+                disabled={refreshing}
+                className="rounded-full border border-white/15 bg-white/5 p-2.5 transition hover:bg-white/10 disabled:opacity-50"
+                title="Rafraîchir"
+                aria-label="Rafraîchir"
+              >
+                <RefreshCw
+                  className={cn(
+                    'h-4 w-4 text-white/65',
+                    refreshing && 'animate-spin text-sky-200'
+                  )}
+                />
+              </button>
+            </div>
+          </div>
+
+          <motion.div
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ delay: 0.08, duration: 0.45 }}
+            className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"
+          >
+            <div className="flex items-center gap-2 text-sm text-white/65">
+              <MapPin className={cn('h-4 w-4', theme.accent)} />
+              <span className="font-semibold text-white">
+                {location?.city ?? '—'}
+              </span>
+              {location?.country && (
+                <span className="text-white/40">· {location.country}</span>
+              )}
+              <span className="hidden text-white/25 sm:inline">·</span>
+              <span className="hidden capitalize text-white/45 sm:inline">
+                {format(new Date(), 'EEEE d MMMM', { locale: fr })}
+              </span>
+            </div>
+
+            <div ref={searchRef} className="relative w-full sm:w-80">
+              <label className="flex items-center gap-2 rounded-full border border-white/12 bg-black/20 px-4 py-2.5 backdrop-blur-md transition focus-within:border-white/30">
+                <Search className="h-4 w-4 shrink-0 text-white/40" />
+                <input
+                  value={query}
+                  onChange={(e) => searchCities(e.target.value)}
+                  onFocus={() => results.length > 0 && setSearchOpen(true)}
+                  placeholder="Chercher une ville"
+                  className="w-full bg-transparent text-sm outline-none placeholder:text-white/30"
+                  aria-label="Rechercher une ville"
+                />
+                {query ? (
+                  <button
+                    onClick={() => {
+                      setQuery('');
+                      setResults([]);
+                      setSearchOpen(false);
+                    }}
+                    className="text-white/35 hover:text-white/70"
+                    aria-label="Effacer"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                ) : searching ? (
+                  <Loader2 className="h-4 w-4 animate-spin text-sky-200" />
+                ) : null}
+              </label>
+
+              <AnimatePresence>
+                {searchOpen && results.length > 0 && (
+                  <motion.ul
+                    initial={{ opacity: 0, y: -6 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -4 }}
+                    className="absolute z-30 mt-2 w-full overflow-hidden rounded-2xl border border-white/10 bg-[#0c1726]/95 shadow-2xl backdrop-blur-xl"
+                  >
+                    {results.map((place) => (
+                      <li key={place.id}>
+                        <button
+                          onClick={() => void selectCity(place)}
+                          className="flex w-full flex-col px-4 py-3 text-left transition hover:bg-white/8"
+                        >
+                          <span className="text-sm font-semibold">
+                            {place.name}
+                          </span>
+                          <span className="text-xs text-white/40">
+                            {[place.admin1, place.country]
+                              .filter(Boolean)
+                              .join(', ')}
+                          </span>
+                        </button>
+                      </li>
+                    ))}
+                  </motion.ul>
+                )}
+              </AnimatePresence>
+            </div>
+          </motion.div>
+        </header>
+
+        {/* Hero weather */}
+        <motion.section
           initial={{ opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}
-          className="md:col-span-2 relative overflow-hidden bg-slate-900/50 border border-slate-800 rounded-3xl p-8 backdrop-blur-xl"
+          transition={{ delay: 0.12, duration: 0.55 }}
+          className="mb-12 md:mb-16"
         >
-          <div className="relative z-10">
-            <div className="flex items-center justify-between mb-8">
-              <div>
-                <span className="text-slate-400 font-semibold text-sm uppercase tracking-wider">Actuellement</span>
-                <div className="flex items-baseline gap-2 mt-2">
-                  <h2 className="text-7xl font-display font-bold">
-                    {Math.round(weather?.current.temperature_2m || 0)}°
-                  </h2>
-                  <span className="text-3xl text-slate-400 font-light">C</span>
-                </div>
-              </div>
-              <div className="scale-[2.5] pr-8">
-                {getWeatherIcon(weather?.current.weather_code || 0, !!weather?.current.is_day)}
-              </div>
-            </div>
-            
-            <div className="flex flex-wrap items-center gap-6 mt-8 pt-8 border-t border-slate-800/50">
-              <div className="flex items-center gap-2">
-                <Thermometer className="w-5 h-5 text-red-400" />
-                <div>
-                  <p className="text-[10px] text-slate-500 uppercase font-bold">Ressenti</p>
-                  <p className="font-semibold">{Math.round(weather?.current.apparent_temperature || 0)}°</p>
-                </div>
-              </div>
-              <div className="flex items-center gap-2">
-                <Wind className="w-5 h-5 text-blue-300" />
-                <div>
-                  <p className="text-[10px] text-slate-500 uppercase font-bold">Vent</p>
-                  <p className="font-semibold">{weather?.current.wind_speed_10m} km/h</p>
-                </div>
-              </div>
-              <div className="flex items-center gap-2">
-                <Droplets className="w-5 h-5 text-blue-400" />
-                <div>
-                  <p className="text-[10px] text-slate-500 uppercase font-bold">Humidité</p>
-                  <p className="font-semibold">{weather?.current.relative_humidity_2m}%</p>
-                </div>
-              </div>
-              <div className="flex items-center gap-2">
-                <Navigation className="w-5 h-5 text-emerald-400" />
-                <div>
-                  <p className="text-[10px] text-slate-500 uppercase font-bold">Pression</p>
-                  <p className="font-semibold">{weather?.current.pressure_msl} hPa</p>
-                </div>
-              </div>
+          <div className="flex items-end justify-between gap-6">
+            <div>
+              <motion.p
+                key={temp}
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                className="font-display text-[7rem] leading-none font-semibold tracking-[-0.05em] md:text-[9rem]"
+              >
+                {temp}
+                <span className="align-top text-[2.5rem] font-medium text-white/35 md:text-5xl">
+                  °
+                </span>
+              </motion.p>
+              <p className={cn('mt-3 text-xl font-medium md:text-2xl', theme.accent)}>
+                {getWeatherDescription(code)}
+              </p>
+              <p className="mt-2 text-sm text-white/45">
+                Ressenti {Math.round(weather?.current.apparent_temperature ?? 0)}°
+                {weather?.daily.temperature_2m_max[0] != null && (
+                  <>
+                    {' '}
+                    · {Math.round(weather.daily.temperature_2m_min[0])}° /{' '}
+                    {Math.round(weather.daily.temperature_2m_max[0])}°
+                  </>
+                )}
+              </p>
             </div>
 
-            <div className="mt-8">
-              <div className="inline-flex items-center gap-2 bg-slate-800/80 px-4 py-1.5 rounded-full">
-                <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-                <p className="text-sm font-medium">{getWeatherDescription(weather?.current.weather_code || 0)}</p>
+            <motion.div
+              initial={{ scale: 0.85, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              transition={{ type: 'spring', stiffness: 160, damping: 18, delay: 0.2 }}
+              className="mb-4 shrink-0 md:mb-8"
+            >
+              <div className="rounded-full bg-white/8 p-5 ring-1 ring-white/10 backdrop-blur-sm md:p-7">
+                {getWeatherIcon(code, isDay, 'h-14 w-14 md:h-20 md:w-20')}
               </div>
-            </div>
+            </motion.div>
           </div>
-          
-          {/* Decorative background glow */}
-          <div className="absolute -top-24 -right-24 w-64 h-64 bg-blue-500/10 blur-[100px] rounded-full"></div>
-          <div className="absolute -bottom-24 -left-24 w-64 h-64 bg-purple-500/10 blur-[100px] rounded-full"></div>
+
+          <div className="mt-10 grid grid-cols-2 gap-x-6 gap-y-5 border-t border-white/10 pt-7 sm:grid-cols-4">
+            <Stat
+              icon={<Wind className="h-4 w-4" />}
+              label="Vent"
+              value={`${Math.round(weather?.current.wind_speed_10m ?? 0)} km/h`}
+              hint={windDirectionLabel(weather?.current.wind_direction_10m ?? 0)}
+            />
+            <Stat
+              icon={<Droplets className="h-4 w-4" />}
+              label="Humidité"
+              value={`${weather?.current.relative_humidity_2m ?? 0}%`}
+            />
+            <Stat
+              icon={<Sunrise className="h-4 w-4" />}
+              label="Lever"
+              value={sunrise}
+            />
+            <Stat
+              icon={<Sunset className="h-4 w-4" />}
+              label="Coucher"
+              value={sunset}
+            />
+          </div>
         </motion.section>
 
-        {/* 7-Day Forecast */}
+        {/* Hourly */}
         <motion.section
-          initial={{ opacity: 0, x: 20 }}
-          animate={{ opacity: 1, x: 0 }}
-          className="bg-slate-900/50 border border-slate-800 rounded-3xl p-6 backdrop-blur-xl"
+          initial={{ opacity: 0, y: 16 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ delay: 0.2 }}
+          className="mb-12"
         >
-          <div className="flex items-center gap-2 mb-6">
-            <Calendar className="w-5 h-5 text-blue-400" />
-            <h3 className="font-bold">Prévisions 7 jours</h3>
+          <div className="mb-4 flex items-baseline justify-between">
+            <h2 className="font-display text-xl font-semibold">Heure par heure</h2>
+            <span className="text-xs text-white/35">Probabilité de pluie</span>
           </div>
-          
-          <div className="space-y-4">
-            {weather?.daily.time.map((time, i) => {
-              const isToday = i === 0;
+          <div className="hourly-scroll -mx-1 flex gap-1 overflow-x-auto px-1 pb-2">
+            {hourly.map((h, i) => {
+              const active = i === 0;
               return (
-                <div key={time} className={cn(
-                  "flex items-center justify-between p-3 rounded-2xl transition-colors",
-                  isToday ? "bg-white/5 border border-white/10" : "hover:bg-white/5"
-                )}>
-                  <div className="w-12">
-                    <p className={cn(
-                      "text-sm font-medium",
-                      isToday ? "text-blue-400" : "text-slate-400"
-                    )}>
-                      {isToday ? 'Aujourd’hui' : format(new Date(time), 'eee', { locale: fr })}
-                    </p>
-                  </div>
-                  <div className="flex-1 flex justify-center">
-                    {getWeatherIcon(weather.daily.weather_code[i])}
-                  </div>
-                  <div className="flex items-center gap-2 text-sm font-bold">
-                    <span>{Math.round(weather.daily.temperature_2m_max[i])}°</span>
-                    <span className="text-slate-500 font-medium">{Math.round(weather.daily.temperature_2m_min[i])}°</span>
-                  </div>
+                <div
+                  key={h.time}
+                  className={cn(
+                    'flex min-w-[4.25rem] flex-col items-center gap-2.5 rounded-2xl px-2.5 py-3 transition',
+                    active ? 'bg-white/12 ring-1 ring-white/15' : 'hover:bg-white/5'
+                  )}
+                >
+                  <span className="text-[11px] font-medium text-white/45">
+                    {active ? 'Maintenant' : format(h.date, 'HH')}h
+                  </span>
+                  {getWeatherIcon(
+                    h.code,
+                    h.date.getHours() >= 6 && h.date.getHours() < 20,
+                    'h-5 w-5'
+                  )}
+                  <span className="font-display text-lg font-semibold">
+                    {Math.round(h.temp)}°
+                  </span>
+                  <span className="text-[10px] font-medium text-sky-200/70">
+                    {h.precip}%
+                  </span>
                 </div>
               );
             })}
           </div>
-
-          <button className="w-full mt-6 py-3 text-sm text-slate-400 font-medium flex items-center justify-center gap-1 hover:text-white transition-colors group">
-            Voir plus de détails <ChevronRight className="w-4 h-4 group-hover:translate-x-0.5 transition-transform" />
-          </button>
         </motion.section>
 
-        {/* Dynamic Tip Card */}
-        <motion.section
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.2 }}
-          className="md:col-span-3 bg-gradient-to-r from-blue-600/20 to-purple-600/20 border border-blue-500/20 rounded-3xl p-6"
-        >
-          <div className="flex items-start gap-4">
-            <div className="bg-white/10 p-3 rounded-2xl">
-              {weather?.current.precipitation && weather.current.precipitation > 0 ? (
-                <CloudRain className="w-6 h-6 text-blue-300" />
-              ) : weather?.current.is_day ? (
-                <Sun className="w-6 h-6 text-yellow-300" />
-              ) : (
-                <CloudSun className="w-6 h-6 text-blue-200" />
-              )}
+        {/* Week + tip */}
+        <div className="grid gap-10 md:grid-cols-[1.3fr_0.9fr] md:gap-12">
+          <motion.section
+            initial={{ opacity: 0, y: 16 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ delay: 0.25 }}
+          >
+            <h2 className="mb-5 font-display text-xl font-semibold">Cette semaine</h2>
+            <div className="space-y-1">
+              {weather?.daily.time.map((time, i) => {
+                const isToday = i === 0;
+                const min = weather.daily.temperature_2m_min[i];
+                const max = weather.daily.temperature_2m_max[i];
+                const span = weekMax - weekMin || 1;
+                const left = ((min - weekMin) / span) * 100;
+                const width = ((max - min) / span) * 100;
+
+                return (
+                  <div
+                    key={time}
+                    className={cn(
+                      'grid grid-cols-[4.5rem_2rem_1fr_3.5rem] items-center gap-3 rounded-xl px-2 py-2.5',
+                      isToday && 'bg-white/8'
+                    )}
+                  >
+                    <span
+                      className={cn(
+                        'text-sm font-medium capitalize',
+                        isToday ? theme.accent : 'text-white/55'
+                      )}
+                    >
+                      {isToday
+                        ? 'Aujourd’hui'
+                        : format(parseISO(time), 'EEEE', { locale: fr })}
+                    </span>
+                    <span className="flex justify-center">
+                      {getWeatherIcon(weather.daily.weather_code[i], true, 'h-5 w-5')}
+                    </span>
+                    <div className="relative h-1.5 rounded-full bg-white/10">
+                      <div
+                        className="absolute top-0 h-1.5 rounded-full bg-gradient-to-r from-sky-300/70 to-amber-200/80"
+                        style={{ left: `${left}%`, width: `${Math.max(width, 8)}%` }}
+                      />
+                    </div>
+                    <div className="flex justify-end gap-2 text-sm tabular-nums">
+                      <span className="text-white/40">{Math.round(min)}°</span>
+                      <span className="font-semibold">{Math.round(max)}°</span>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
+          </motion.section>
+
+          <motion.aside
+            initial={{ opacity: 0, y: 16 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ delay: 0.3 }}
+            className="flex flex-col justify-between gap-8"
+          >
             <div>
-              <h4 className="font-bold text-lg mb-1">Le conseil du jour</h4>
-              <p className="text-slate-300 text-sm leading-relaxed">
-                {weather?.current.precipitation && weather.current.precipitation > 0 
-                  ? "Pensez à prendre un parapluie avant de sortir aujourd'hui ! Les averses sont au rendez-vous."
-                  : weather?.current.temperature_2m && weather.current.temperature_2m > 25
-                  ? "Il fait chaud aujourd'hui. N'oubliez pas de bien vous hydrater !"
-                  : "Le temps est idéal pour une petite balade. Profitez bien de votre journée !"}
+              <h2 className="mb-4 font-display text-xl font-semibold">Conseil</h2>
+              <p className="text-[15px] leading-relaxed text-white/65">
+                {getDailyTip(
+                  code,
+                  weather?.current.temperature_2m ?? 0,
+                  weather?.current.precipitation ?? 0
+                )}
               </p>
             </div>
-          </div>
-        </motion.section>
+
+            <div className="grid grid-cols-2 gap-4 border-t border-white/10 pt-6">
+              <div>
+                <div className="mb-1 flex items-center gap-1.5 text-white/40">
+                  <Sun className="h-3.5 w-3.5" />
+                  <span className="text-[11px] font-semibold uppercase tracking-wider">
+                    UV max
+                  </span>
+                </div>
+                <p className="font-display text-2xl font-semibold">
+                  {Math.round(weather?.daily.uv_index_max[0] ?? 0)}
+                </p>
+              </div>
+              <div>
+                <div className="mb-1 flex items-center gap-1.5 text-white/40">
+                  <Thermometer className="h-3.5 w-3.5" />
+                  <span className="text-[11px] font-semibold uppercase tracking-wider">
+                    Pression
+                  </span>
+                </div>
+                <p className="font-display text-2xl font-semibold">
+                  {Math.round(weather?.current.pressure_msl ?? 0)}
+                  <span className="ml-1 text-sm font-sans font-medium text-white/35">
+                    hPa
+                  </span>
+                </p>
+              </div>
+            </div>
+          </motion.aside>
+        </div>
+
+        <footer className="mt-14 text-center text-[11px] tracking-wide text-white/25">
+          Météo du jour · Open-Meteo & OpenStreetMap · {new Date().getFullYear()}
+        </footer>
+      </main>
+    </div>
+  );
+}
+
+function Stat({
+  icon,
+  label,
+  value,
+  hint,
+}: {
+  icon: ReactNode;
+  label: string;
+  value: string;
+  hint?: string;
+}) {
+  return (
+    <div>
+      <div className="mb-1.5 flex items-center gap-1.5 text-white/40">
+        {icon}
+        <span className="text-[11px] font-semibold uppercase tracking-wider">
+          {label}
+        </span>
       </div>
-      
-      <footer className="mt-12 text-center text-slate-600 text-xs">
-        <p>Données fournies par Open-Meteo & OpenStreetMap • {new Date().getFullYear()}</p>
-      </footer>
-    </main>
+      <p className="text-base font-semibold tracking-tight">
+        {value}
+        {hint ? (
+          <span className="ml-1.5 text-sm font-medium text-white/35">{hint}</span>
+        ) : null}
+      </p>
+    </div>
   );
 }

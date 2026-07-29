@@ -1,14 +1,17 @@
-# Météo Locale Pro 🌤️
+# Météo du jour
 
-**Météo Locale Pro** est une application web moderne de prévisions météorologiques. Elle récupère et affiche la météo en temps réel et les prévisions sur 7 jours en se basant sur la localisation de l'utilisateur. L'interface bénéficie d'animations fluides, d'un design adaptatif (responsive), et de retours visuels dynamiques selon les conditions climatiques.
+**Météo du jour** affiche les prévisions locales en temps réel : ciel actuel, heures à venir et semaine, avec une interface claire adaptée aux conditions.
 
 ## Fonctionnalités
 
-- **Météo en temps réel :** Température, ressenti, vitesse du vent, humidité et pression atmosphérique temporelle de la position actuelle.
-- **Prévisions sur 7 jours :** Evolution de la météo pour la semaine à venir avec des températures maximales et minimales.
-- **Géolocalisation automatique :** L'application demande l'accès à la position et détermine la ville et le pays de l'utilisateur automatiquement.
-- **Design dynamique et moderne :** Utilise un arrière-plan flou (glassmorphism), des icônes adaptées, et des effets lumineux.
-- **Conseil du jour :** Une petite carte proposant un conseil adapté à la météo actuelle (ex: prendre un parapluie en cas de pluie).
+- **Météo en temps réel :** Température, ressenti, vent (avec direction), humidité et pression.
+- **Recherche de ville :** Autocomplétion via l’API de géocodage Open-Meteo.
+- **Prévisions horaires :** Prochaines heures avec probabilité de précipitations.
+- **Prévisions sur 7 jours :** Températures min/max avec barre d’amplitude.
+- **Lever / coucher du soleil & UV :** Indicateurs du jour.
+- **Géolocalisation :** Position automatique, avec repli sur Paris si refusée.
+- **Ambiance dynamique :** Fond et accents adaptés aux conditions.
+- **Conseil du jour :** Astuce contextuelle selon la météo.
 
 ## Stack Technique
 
