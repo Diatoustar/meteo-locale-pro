@@ -4,7 +4,7 @@
 
 ## Fonctionnalités
 
-- **Météo en temps réel :** Température, ressenti, vent (avec direction), humidité et pression.
+- **Météo en temps réel :** Température, ressenti, vent, humidité et pression.
 - **Recherche de ville :** Autocomplétion via l’API de géocodage Open-Meteo.
 - **Prévisions horaires :** Prochaines heures avec probabilité de précipitations.
 - **Prévisions sur 7 jours :** Températures min/max avec barre d’amplitude.
